@@ -1,0 +1,99 @@
+-- Retail data quality checks for the curated table used by the dashboards.
+-- Run after Tushar_Capstone.sql has created RETAIL_TABLE.
+-- These statements are read-only and return summaries followed by sample rows.
+
+USE DATABASE TUSHAR_RETAIL_DB;
+USE SCHEMA TUSHAR_RETAIL_SCHEMA;
+
+-- 1. Table-level profile and coverage.
+SELECT
+    COUNT(*) AS ROW_COUNT,
+    COUNT(DISTINCT ORDER_ID) AS DISTINCT_ORDER_COUNT,
+    COUNT(DISTINCT CUSTOMER_ID) AS DISTINCT_CUSTOMER_COUNT,
+    MIN(ORDER_DATE) AS FIRST_ORDER_DATE,
+    MAX(ORDER_DATE) AS LAST_ORDER_DATE,
+    COUNT_IF(ORDER_ID IS NULL) AS MISSING_ORDER_ID_ROWS,
+    COUNT_IF(ORDER_DATE IS NULL) AS MISSING_ORDER_DATE_ROWS,
+    COUNT_IF(REGION IS NULL) AS MISSING_REGION_ROWS,
+    COUNT_IF(CATEGORY IS NULL) AS MISSING_CATEGORY_ROWS
+FROM RETAIL_TABLE;
+
+-- 2. Counts for common data quality issues. Multiple issues can apply to one row.
+SELECT 'Missing order ID' AS ISSUE, COUNT_IF(ORDER_ID IS NULL) AS AFFECTED_ROWS
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Missing order date', COUNT_IF(ORDER_DATE IS NULL)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Missing customer ID', COUNT_IF(CUSTOMER_ID IS NULL)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Missing region', COUNT_IF(REGION IS NULL)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Missing category', COUNT_IF(CATEGORY IS NULL)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Missing or non-positive quantity', COUNT_IF(QUANTITY IS NULL OR QUANTITY <= 0)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Negative price or sales', COUNT_IF(PRICE < 0 OR SALES < 0)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Discount outside 0..1', COUNT_IF(DISCOUNT < 0 OR DISCOUNT > 1)
+FROM RETAIL_TABLE
+UNION ALL
+SELECT 'Ship date before order date', COUNT_IF(SHIP_DATE < ORDER_DATE)
+FROM RETAIL_TABLE
+ORDER BY AFFECTED_ROWS DESC, ISSUE;
+
+-- 3. Inspect rows with invalid business values or missing dashboard dimensions.
+SELECT
+    ORDER_ID,
+    ORDER_DATE,
+    SHIP_DATE,
+    CUSTOMER_ID,
+    REGION,
+    CATEGORY,
+    QUANTITY,
+    PRICE,
+    DISCOUNT,
+    SALES,
+    CASE
+        WHEN ORDER_ID IS NULL THEN 'Missing order ID'
+        WHEN ORDER_DATE IS NULL THEN 'Missing order date'
+        WHEN CUSTOMER_ID IS NULL THEN 'Missing customer ID'
+        WHEN REGION IS NULL THEN 'Missing region'
+        WHEN CATEGORY IS NULL THEN 'Missing category'
+        WHEN QUANTITY IS NULL OR QUANTITY <= 0 THEN 'Missing or non-positive quantity'
+        WHEN PRICE < 0 OR SALES < 0 THEN 'Negative price or sales'
+        WHEN DISCOUNT < 0 OR DISCOUNT > 1 THEN 'Discount outside 0..1'
+        WHEN SHIP_DATE < ORDER_DATE THEN 'Ship date before order date'
+    END AS QUALITY_ISSUE
+FROM RETAIL_TABLE
+WHERE ORDER_ID IS NULL
+   OR ORDER_DATE IS NULL
+   OR CUSTOMER_ID IS NULL
+   OR REGION IS NULL
+   OR CATEGORY IS NULL
+   OR QUANTITY IS NULL
+   OR QUANTITY <= 0
+   OR PRICE < 0
+   OR SALES < 0
+   OR DISCOUNT < 0
+   OR DISCOUNT > 1
+   OR SHIP_DATE < ORDER_DATE
+ORDER BY ORDER_DATE DESC NULLS LAST, ORDER_ID
+LIMIT 200;
+
+-- 4. Check duplicate product-line records. An order can legitimately contain
+-- multiple products, so the full order/product pair is used as the key.
+SELECT
+    ORDER_ID,
+    PRODUCT_ID,
+    COUNT(*) AS ROW_COUNT
+FROM RETAIL_TABLE
+GROUP BY ORDER_ID, PRODUCT_ID
+HAVING COUNT(*) > 1
+ORDER BY ROW_COUNT DESC, ORDER_ID, PRODUCT_ID
+LIMIT 200;
